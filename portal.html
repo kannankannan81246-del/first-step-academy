@@ -1424,14 +1424,36 @@ $('feeAssignBtn').onclick=async()=>{
   if(error)return msg('feeAccountMessage',error.message,true);
   msg('feeAccountMessage','Student fee account saved.'); await loadFeeManagement();
 };
+async function getFeeAccountBalance(accountId) {
+  const account=feeAccounts.find(a=>a.id===accountId);
+  if(!account) throw new Error('Select a valid assigned fee account.');
+  const feeClass=feeClasses.find(c=>c.id===account.fee_class_id)||{};
+  const total=Math.max(0,Number(feeClass.tuition_fee||0)+Number(feeClass.other_fee||0)-Number(account.discount||0));
+  const {data,error}=await db.from('fee_payments').select('amount').eq('account_id',accountId).eq('status','Cleared');
+  if(error) throw error;
+  const paid=(data||[]).reduce((sum,p)=>sum+Number(p.amount||0),0);
+  return {total,paid,balance:Math.max(0,total-paid)};
+}
+$('feePaymentAccount').onchange=async()=>{
+  const id=$('feePaymentAccount').value, amountInput=$('feePaymentAmount');
+  amountInput.removeAttribute('max');
+  if(!id){amountInput.placeholder='Enter amount';return;}
+  try {const b=await getFeeAccountBalance(id);amountInput.max=b.balance.toFixed(2);amountInput.placeholder='Maximum ₹'+b.balance.toLocaleString('en-IN',{minimumFractionDigits:2});}
+  catch(e){msg('feePaymentMessage',e.message,true);}
+};
 $('feePaymentSave').onclick=async()=>{
   if(!profile||profile.role!=='admin')return;
   const accountId=$('feePaymentAccount').value, amount=Number($('feePaymentAmount').value);
   if(!accountId||!Number.isFinite(amount)||amount<=0)return msg('feePaymentMessage','Select an account and enter a valid payment amount.',true);
-  const {error}=await db.from('fee_payments').insert({account_id:accountId,payment_date:$('feePaymentDate').value||today,amount,payment_mode:$('feePaymentMode').value,reference:$('feePaymentRef').value.trim(),recorded_by:user.id});
-  if(error)return msg('feePaymentMessage',error.message,true);
-  $('feePaymentAmount').value='';$('feePaymentRef').value='';
-  msg('feePaymentMessage','Payment saved successfully.');await loadFeeManagement();
+  try {
+    const balance=await getFeeAccountBalance(accountId);
+    if(balance.balance<=0)return msg('feePaymentMessage','This assigned fee is already fully paid. No further payment is allowed.',true);
+    if(amount>balance.balance)return msg('feePaymentMessage','Payment exceeds the assigned fee balance. Maximum payable: ₹'+balance.balance.toLocaleString('en-IN',{minimumFractionDigits:2}),true);
+    const {error}=await db.from('fee_payments').insert({account_id:accountId,payment_date:$('feePaymentDate').value||today,amount,payment_mode:$('feePaymentMode').value,reference:$('feePaymentRef').value.trim(),recorded_by:user.id});
+    if(error)throw error;
+    $('feePaymentAmount').value='';$('feePaymentRef').value='';
+    msg('feePaymentMessage','Payment saved successfully.');await loadFeeManagement();
+  } catch(error){msg('feePaymentMessage',error.message,true);}
 };
 $('feeRefreshBtn').onclick=loadFeeManagement;
 $('feePaymentDate').value=today;
