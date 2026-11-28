@@ -1,0 +1,23 @@
+import "jsr:@supabase/functions-js/edge-runtime.d.ts";
+import { createClient } from "npm:@supabase/supabase-js@2";
+const cors={"Access-Control-Allow-Origin":"*","Access-Control-Allow-Headers":"authorization, x-client-info, apikey, content-type","Access-Control-Allow-Methods":"POST, OPTIONS"};
+const reply=(body:unknown,status=200)=>new Response(JSON.stringify(body),{status,headers:{...cors,"Content-Type":"application/json"}});
+Deno.serve(async(req:Request)=>{
+ if(req.method==="OPTIONS")return new Response("ok",{headers:cors});
+ if(req.method!=="POST")return reply({sent:false,reason:"Method not allowed."},405);
+ const auth=req.headers.get("Authorization")??"";
+ const supabase=createClient(Deno.env.get("SUPABASE_URL")!,Deno.env.get("SUPABASE_ANON_KEY")!,{global:{headers:{Authorization:auth}}});
+ const {data:{user},error:userError}=await supabase.auth.getUser();
+ if(userError||!user)return reply({sent:false,reason:"Please sign in again."},401);
+ const {data:profile}=await supabase.from("profiles").select("role").eq("id",user.id).single();
+ if(profile?.role!=="admin")return reply({sent:false,reason:"Administrator access required."},403);
+ const token=Deno.env.get("WHATSAPP_TOKEN"),phoneId=Deno.env.get("WHATSAPP_PHONE_NUMBER_ID"),template=Deno.env.get("WHATSAPP_TEMPLATE_NAME"),language=Deno.env.get("WHATSAPP_LANGUAGE_CODE")??"en";
+ if(!token||!phoneId||!template)return reply({sent:false,reason:"WhatsApp Cloud API secrets/template are not configured."});
+ const b=await req.json().catch(()=>({})),code=String(b.student_code??"").trim();
+ const {data:student,error:studentError}=await supabase.from("students").select("full_name,student_code,guardian_phone,whatsapp_admission_consent").eq("student_code",code).single();
+ if(studentError||!student||!student.whatsapp_admission_consent)return reply({sent:false,reason:"Student record or WhatsApp consent not found."},403);
+ const phone=String(student.guardian_phone??"").replace(/\D/g,"");
+ if(phone.length<10)return reply({sent:false,reason:"A valid guardian phone number is required."},400);
+ const r=await fetch("https://graph.facebook.com/v22.0/"+phoneId+"/messages",{method:"POST",headers:{"Authorization":"Bearer "+token,"Content-Type":"application/json"},body:JSON.stringify({messaging_product:"whatsapp",to:phone,type:"template",template:{name:template,language:{code:language},components:[{type:"body",parameters:[{type:"text",text:student.full_name},{type:"text",text:student.student_code}]}]}})});
+ const j=await r.json().catch(()=>({}));if(!r.ok)return reply({sent:false,reason:j.error?.message??"WhatsApp provider rejected the message."});return reply({sent:true,message_id:j.messages?.[0]?.id??null});
+});
