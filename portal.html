@@ -1306,9 +1306,12 @@ async function lookupFeeByRfid(rawValue) {
     if(!account) throw new Error((student.full_name||'Student')+' found, but no fee account has been assigned yet.');
     const feeClass=feeClasses.find(c=>c.id===account.fee_class_id)||{};
     const total=Math.max(0,Number(feeClass.tuition_fee||0)+Number(feeClass.other_fee||0)-Number(account.discount||0));
-    const payments=feePayments.filter(p=>p.account_id===account.id&&p.status==='Cleared')
-      .sort((a,b)=>String(b.payment_date).localeCompare(String(a.payment_date)));
-    const paid=payments.reduce((sum,p)=>sum+Number(p.amount||0),0);
+    const {data:accountPayments,error:accountPaymentsError}=await db.from('fee_payments')
+      .select('id,account_id,receipt_no,payment_date,amount,payment_mode,reference,status')
+      .eq('account_id',account.id).order('payment_date',{ascending:false});
+    if(accountPaymentsError) throw accountPaymentsError;
+    const payments=accountPayments||[];
+    const paid=payments.filter(p=>p.status==='Cleared').reduce((sum,p)=>sum+Number(p.amount||0),0);
     const balance=Math.max(0,total-paid);
     const money=n=>'₹'+Number(n||0).toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2});
     details.innerHTML='<div class="panel" style="margin:0;background:#fff;border:1px solid #e3eaf1">'+
