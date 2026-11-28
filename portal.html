@@ -305,6 +305,9 @@ header{background:rgba(255,255,255,.96);box-shadow:0 5px 24px rgba(16,37,65,.06)
   white-space:nowrap;
 }
 
+
+/* Hide leave-request and notice features per academy preference */
+#adminLeaves,#adminNotices,#staffDash > .panel:has(#staffLeaveSubmit),#studentDash > .panel:has(#studentLeaveSubmit),#staffDash > .panel:has(#staffNotifications),#staffDash > .panel:has(#staffNotices),#studentDash > .panel:has(#studentNotifications),#studentDash > .panel:has(#studentNotices){display:none!important}
 </style>
 </head>
 
@@ -371,8 +374,6 @@ header{background:rgba(255,255,255,.96);box-shadow:0 5px 24px rgba(16,37,65,.06)
           <button data-tab="staffAttendance">Staff Attendance</button>
           <button data-tab="studentsList">Students</button>
           <button data-tab="assignments">Class Assignments</button>
-          <button data-tab="adminLeaves">Leave Requests</button>
-          <button data-tab="adminNotices">Notices</button>
           <button data-tab="adminAchievements">Achievements</button>
           <button data-tab="adminGallery">Gallery</button>
           <button data-tab="websiteContent">Website Content</button>
