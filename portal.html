@@ -379,7 +379,7 @@ header{background:rgba(255,255,255,.96);box-shadow:0 5px 24px rgba(16,37,65,.06)
         </div>
 
         <!-- ADMISSION -->
-        <div class="panel" id="admissions">
+        <div class="panel"><h3>RFID Attendance</h3><p class="muted">One IN and one OUT per student per day. Further scans are blocked by the database.</p><a class="btn" href="rfid.html" target="_blank" rel="noopener">Open RFID Attendance</a></div><div class="panel" id="admissions">
           <h3>New Student Admission</h3>
 
           <div class="fields">
@@ -407,6 +407,7 @@ header{background:rgba(255,255,255,.96);box-shadow:0 5px 24px rgba(16,37,65,.06)
               <label>Parent Contact Number</label>
               <input id="adPhone" type="tel">
             </div>
+            <div class="field full"><label style="display:flex;gap:9px;align-items:flex-start"><input id="adWhatsAppConsent" type="checkbox" style="width:auto;margin-top:5px"> Parent/guardian agrees to receive admission confirmation on WhatsApp.</label></div>
 
             <div class="field">
               <label>Class</label>
@@ -1050,12 +1051,18 @@ $('adSave').onclick = async () => {
     msg('dashMsg', error.message, true);
   } else {
     msg('dashMsg', 'Admission saved successfully.');
+    if ($('adWhatsAppConsent').checked && row.guardian_phone) {
+      const {data:waData,error:waError}=await db.functions.invoke('send-admission-whatsapp',{body:{student_name:name,student_code:code,guardian_phone:row.guardian_phone}});
+      if(waError||!waData?.sent) msg('dashMsg','Admission saved. WhatsApp not sent: '+(waData?.reason||waError?.message||'WhatsApp setup pending.'),true);
+      else msg('dashMsg','Admission saved and WhatsApp confirmation sent.');
+    } else msg('dashMsg','Admission saved. WhatsApp skipped (consent or contact number missing).');
 
     [
       'adName', 'adCode', 'adDob', 'adGuardian',
       'adPhone', 'adSubjects', 'adAddress', 'adPrevious'
     ].forEach(id => $(id).value = '');
 
+    $('adWhatsAppConsent').checked = false;
     $('adBoard').value = '';
     $('adSection').value = '';
     $('adClass').value = '';
