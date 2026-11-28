@@ -319,6 +319,13 @@ header{background:rgba(255,255,255,.96);box-shadow:0 5px 24px rgba(16,37,65,.06)
 #dashboard>.panel:first-child{background:linear-gradient(120deg,#102541,#1b3a5b)}
 
 
+#feeRfidLookup .fee-student-name{font-size:1.45rem;font-weight:900;color:#102541;margin:0 0 4px}
+#feeRfidLookup .fee-rfid-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:16px 0}
+#feeRfidLookup .fee-rfid-stat{padding:14px;border:1px solid #e3eaf1;border-radius:13px;background:#f8fafc}
+#feeRfidLookup .fee-rfid-stat span{display:block;color:#64748b;font-size:.78rem;font-weight:700}
+#feeRfidLookup .fee-rfid-stat strong{display:block;font-size:1.35rem;color:#102541;margin-top:4px}
+#feeRfidLookup .fee-rfid-stat.balance strong{color:#b45309}
+@media(max-width:560px){#feeRfidLookup .fee-rfid-stats{grid-template-columns:1fr}}
 /* ADMIN TAB VISIBILITY FIX — override earlier width/overflow rules */
 #adminDash > .tabs{
   display:flex !important;
@@ -675,6 +682,17 @@ header{background:rgba(255,255,255,.96);box-shadow:0 5px 24px rgba(16,37,65,.06)
         <div class="panel hidden" id="feeManagement">
           <h3>Fee Management</h3>
           <p class="muted">Admin-only fee structure, student fee accounts, payment entries and payment history.</p>
+          <div class="panel fee-workspace" id="feeRfidLookup">
+            <h4>RFID Card Scan — Student Fee Details</h4>
+            <p class="muted">Scan the student's RFID card. The student's name, total fees, paid amount, balance and payment history will appear below.</p>
+            <div class="scan" style="display:flex;gap:10px;flex-wrap:wrap">
+              <input id="feeRfidScanInput" type="text" autocomplete="off" placeholder="Scan RFID card / enter student code" style="flex:1;min-width:220px">
+              <button class="btn" id="feeRfidScanBtn" type="button">Scan Card</button>
+              <button class="btn secondary" id="feeRfidClearBtn" type="button">Clear</button>
+            </div>
+            <div id="feeRfidMessage" class="notice" style="display:none"></div>
+            <div id="feeRfidStudentDetails" class="hidden" style="margin-top:16px"></div>
+          </div>
           <div class="fee-overview" id="feeOverview">
             <div class="fee-stat"><span>Active Fee Accounts</span><strong id="feeStatAccounts">—</strong><small>Students with assigned fees</small></div>
             <div class="fee-stat"><span>Total Collected</span><strong id="feeStatCollected">—</strong><small>Recorded payments</small></div>
@@ -1257,6 +1275,74 @@ function downloadMonthlyFeeReport(month,payments) {
     msg('feeMonthlyReportMessage','Excel report could not be generated: '+error.message,true);
   }
 }
+async function lookupFeeByRfid(rawValue) {
+  const raw=String(rawValue||'').trim();
+  if(!raw) return;
+  const status=$('feeRfidMessage'), details=$('feeRfidStudentDetails');
+  status.style.display='block'; status.className='notice'; status.textContent='Searching student record…';
+  details.classList.add('hidden'); details.innerHTML='';
+  try {
+    let student=null;
+    const {data:card,error:cardError}=await db.from('rfid_card_assignments')
+      .select('student_id').eq('card_uid',raw).maybeSingle();
+    if(cardError) throw cardError;
+    if(card?.student_id) student=feeStudents.find(s=>s.id===card.student_id)||null;
+    if(!student) {
+      const {data:byUid,error:uidError}=await db.from('students')
+        .select('id,student_code,full_name,class_name,board_name,guardian_phone,active,rfid_uid')
+        .eq('rfid_uid',raw).maybeSingle();
+      if(uidError) throw uidError;
+      student=byUid||null;
+    }
+    if(!student) {
+      const {data:byCode,error:codeError}=await db.from('students')
+        .select('id,student_code,full_name,class_name,board_name,guardian_phone,active,rfid_uid')
+        .eq('student_code',raw).maybeSingle();
+      if(codeError) throw codeError;
+      student=byCode||null;
+    }
+    if(!student) throw new Error('Card not linked / student not found. Link the RFID card in RFID Attendance first.');
+    const account=feeAccounts.find(a=>a.student_id===student.id);
+    if(!account) throw new Error((student.full_name||'Student')+' found, but no fee account has been assigned yet.');
+    const feeClass=feeClasses.find(c=>c.id===account.fee_class_id)||{};
+    const total=Math.max(0,Number(feeClass.tuition_fee||0)+Number(feeClass.other_fee||0)-Number(account.discount||0));
+    const payments=feePayments.filter(p=>p.account_id===account.id&&p.status==='Cleared')
+      .sort((a,b)=>String(b.payment_date).localeCompare(String(a.payment_date)));
+    const paid=payments.reduce((sum,p)=>sum+Number(p.amount||0),0);
+    const balance=Math.max(0,total-paid);
+    const money=n=>'₹'+Number(n||0).toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2});
+    details.innerHTML='<div class="panel" style="margin:0;background:#fff;border:1px solid #e3eaf1">'+
+      '<div class="fee-student-name">'+esc(student.full_name||'Student name unavailable')+'</div>'+
+      '<div class="muted">'+esc(student.student_code||'—')+' · '+esc(student.class_name||'—')+(student.board_name?' · '+esc(student.board_name):'')+'</div>'+
+      '<div class="fee-rfid-stats">'+
+        '<div class="fee-rfid-stat"><span>Total Fees</span><strong>'+money(total)+'</strong></div>'+
+        '<div class="fee-rfid-stat"><span>Amount Paid</span><strong>'+money(paid)+'</strong></div>'+
+        '<div class="fee-rfid-stat balance"><span>Balance Due</span><strong>'+money(balance)+'</strong></div>'+
+      '</div>'+
+      '<p class="muted">Fee plan: '+esc(account.pay_mode||'—')+' · Discount: '+money(account.discount)+' · Next due: '+esc(account.due_date||'—')+'</p>'+
+      '<h4 style="margin-top:18px">Payment History</h4>'+
+      (payments.length?'<div class="tableWrap"><table><thead><tr><th>Date</th><th>Receipt</th><th>Paid</th><th>Mode</th></tr></thead><tbody>'+
+       payments.map(p=>'<tr><td>'+esc(p.payment_date)+'</td><td>'+esc(p.receipt_no)+'</td><td>'+money(p.amount)+'</td><td>'+esc(p.payment_mode)+'</td></tr>').join('')+
+       '</tbody></table></div>':'<p class="muted">No cleared payments recorded yet.</p>')+
+      '<button class="btn" id="feeRfidCollectBtn" type="button" style="margin-top:14px">Collect Fee for This Student</button>'+
+      '</div>';
+    details.classList.remove('hidden');
+    $('feePaymentAccount').value=account.id;
+    $('feeRfidCollectBtn').onclick=()=>{$('feePaymentAccount').value=account.id;$('feePaymentAmount').focus();$('feePaymentAmount').scrollIntoView({behavior:'smooth',block:'center'});};
+    status.className='notice';status.textContent='Student record loaded successfully.';
+  } catch(error) {
+    status.className='notice error';status.textContent=error.message||'Could not load fee details.';
+  }
+}
+function setupFeeRfidScanner(){
+  const input=$('feeRfidScanInput'),button=$('feeRfidScanBtn');
+  if(!input||input.dataset.ready==='1') return;
+  input.dataset.ready='1';
+  const run=()=>{const value=input.value.trim();if(!value)return;lookupFeeByRfid(value);input.value='';};
+  button.onclick=run;
+  input.addEventListener('keydown',event=>{if(event.key==='Enter'){event.preventDefault();run();}});
+  $('feeRfidClearBtn').onclick=()=>{$('feeRfidMessage').style.display='none';$('feeRfidStudentDetails').classList.add('hidden');$('feeRfidStudentDetails').innerHTML='';input.value='';input.focus();};
+}
 async function loadFeeManagement() {
   if (!profile || profile.role !== 'admin') return;
   const [studentsRes,classesRes,accountsRes,paymentsRes,demoStudentsRes,demoPaymentsRes]=await Promise.all([
@@ -1270,6 +1356,7 @@ async function loadFeeManagement() {
   const failed=[studentsRes,classesRes,accountsRes,paymentsRes,demoStudentsRes,demoPaymentsRes].find(x=>x.error);
   if(failed){msg('feeAccountMessage',failed.error.message,true);return;}
   feeStudents=studentsRes.data||[]; feeClasses=classesRes.data||[]; feeAccounts=accountsRes.data||[]; feePayments=paymentsRes.data||[];
+  setupFeeRfidScanner();
   $('feeStudentSelect').innerHTML='<option value="">Select student</option>'+feeStudents.filter(s=>s.active).map(s=>'<option value="'+esc(s.id)+'">'+esc(s.full_name)+' · '+esc(s.student_code)+' · '+esc(s.class_name)+'</option>').join('');
   $('feeClassSelect').innerHTML='<option value="">Select fee class</option>'+feeClasses.map(c=>'<option value="'+esc(c.id)+'">'+esc(c.class_name)+' · Tuition ₹'+Number(c.tuition_fee).toLocaleString('en-IN')+' + Other ₹'+Number(c.other_fee).toLocaleString('en-IN')+'</option>').join('');
   $('feeStructureClass').innerHTML='<option value="">Select class</option>'+feeClasses.map(c=>'<option value="'+esc(c.id)+'">'+esc(c.class_name)+'</option>').join('');
