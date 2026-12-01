@@ -437,6 +437,13 @@ header{background:rgba(255,255,255,.96);box-shadow:0 5px 24px rgba(16,37,65,.06)
               <input id="adPhone" type="tel">
             </div>
 
+            <div class="field full">
+              <label style="display:flex;align-items:flex-start;gap:9px;font-weight:600">
+                <input id="adWhatsAppConsent" type="checkbox" style="width:auto;margin-top:5px">
+                I agree to receive WhatsApp messages from First Step Academy about admission confirmation and fee payments on this parent contact number.
+              </label>
+              <small class="muted">Optional. Messages will be sent only if this box is selected.</small>
+            </div>
             <div class="field">
               <label>Class</label>
               <select id="adClass" required>
@@ -1452,10 +1459,13 @@ $('feePaymentSave').onclick=async()=>{
     const balance=await getFeeAccountBalance(accountId);
     if(balance.balance<=0)return msg('feePaymentMessage','This assigned fee is already fully paid. No further payment is allowed.',true);
     if(amount>balance.balance)return msg('feePaymentMessage','Payment exceeds the assigned fee balance. Maximum payable: ₹'+balance.balance.toLocaleString('en-IN',{minimumFractionDigits:2}),true);
-    const {error}=await db.from('fee_payments').insert({account_id:accountId,payment_date:$('feePaymentDate').value||today,amount,payment_mode:$('feePaymentMode').value,reference:$('feePaymentRef').value.trim(),recorded_by:user.id});
+    const {data: savedPayment,error}=await db.from('fee_payments').insert({account_id:accountId,payment_date:$('feePaymentDate').value||today,amount,payment_mode:$('feePaymentMode').value,reference:$('feePaymentRef').value.trim(),recorded_by:user.id}).select('id').single();
     if(error)throw error;
     $('feePaymentAmount').value='';$('feePaymentRef').value='';
-    msg('feePaymentMessage','Payment saved successfully.');await loadFeeManagement();
+    const {data: waResult,error:waError}=await db.functions.invoke('send-admission-whatsapp',{body:{event:'fee_payment',payment_id:savedPayment.id}});
+    const waNote=waError||!waResult?.sent?' WhatsApp not sent: '+(waError?.message||waResult?.reason||'Unknown error'):' WhatsApp notification sent.';
+    msg('feePaymentMessage','Payment saved successfully.'+waNote,Boolean(waError||!waResult?.sent));
+    await loadFeeManagement();
   } catch(error){msg('feePaymentMessage',error.message,true);}
 };
 $('feeRefreshBtn').onclick=loadFeeManagement;
@@ -1562,17 +1572,29 @@ $('adSave').onclick = async () => {
     board_name: board,
     section_name: section || null,
     guardian_phone: $('adPhone').value.trim() || null,
+    whatsapp_admission_consent: $('adWhatsAppConsent').checked,
     subjects,
     admission_date: $('adDate').value || today,
     previous_school: $('adPrevious').value.trim() || null
   };
 
-  const { error } = await db.from('students').insert(row);
+  const { data: admittedStudent, error } = await db.from('students').insert(row).select('student_code').single();
 
   if (error) {
     msg('dashMsg', error.message, true);
   } else {
-    msg('dashMsg', 'Admission saved successfully.');
+    let whatsappNote = '';
+    if (row.whatsapp_admission_consent && admittedStudent?.student_code) {
+      const { data: waResult, error: waError } = await db.functions.invoke('send-admission-whatsapp', {
+        body: { event: 'admission', student_code: admittedStudent.student_code }
+      });
+      if (waError || !waResult?.sent) {
+        whatsappNote = ' Admission saved, but WhatsApp was not sent: ' + (waError?.message || waResult?.reason || 'Unknown error');
+      } else {
+        whatsappNote = ' WhatsApp admission message sent.';
+      }
+    }
+    msg('dashMsg', 'Admission saved successfully.' + whatsappNote, Boolean(whatsappNote && !whatsappNote.includes('sent.')));
 
     [
       'adName',
