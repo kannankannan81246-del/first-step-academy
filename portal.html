@@ -534,6 +534,7 @@ header{background:rgba(255,255,255,.96);box-shadow:0 5px 24px rgba(16,37,65,.06)
           </div>
 
           <button class="btn" id="adSave">Save Admission</button>
+          <div id="adWhatsAppAction" style="margin-top:12px"></div>
         </div>
 
         <!-- STAFF ATTENDANCE -->
@@ -1582,7 +1583,13 @@ $('adSave').onclick = async () => {
     msg('dashMsg', error.message, true);
   } else {
     msg('dashMsg', 'Admission saved successfully.');
-    if (row.whatsapp_admission_consent && row.guardian_phone && admittedStudent?.student_code) {
+    const waArea=$('adWhatsAppAction');
+    waArea.replaceChildren();
+    if (!row.whatsapp_admission_consent) {
+      waArea.textContent='WhatsApp message not enabled: parent consent was not selected.';
+    } else if (!row.guardian_phone) {
+      waArea.textContent='WhatsApp message not ready: enter the parent contact number and enable consent.';
+    } else if (admittedStudent?.student_code) {
       let phone=String(row.guardian_phone).replace(/\D/g,'');
       if(phone.startsWith('0')) phone=phone.slice(1);
       if(phone.length===10) phone='91'+phone;
@@ -1590,10 +1597,10 @@ $('adSave').onclick = async () => {
         const text=['Dear Parent,','','Greetings from First Step Academy!','Admission has been successfully completed.','','Student Name: '+name,'Student UID: '+admittedStudent.student_code,'Class: '+cls,'Board: '+board,'Subjects: '+subjects.join(', '),'Admission Date: '+(row.admission_date||today),'','Thank you!','First Step Academy'].join('\n');
         const button=document.createElement('a');
         button.className='btn'; button.textContent='Send WhatsApp'; button.href='https://wa.me/'+phone+'?text='+encodeURIComponent(text);
-        button.target='_blank'; button.rel='noopener noreferrer'; button.style.display='inline-block'; button.style.marginTop='10px';
-        $('dashMsg').appendChild(button);
+        button.target='_blank'; button.rel='noopener noreferrer'; button.style.display='inline-block';
+        waArea.appendChild(button);
       } else {
-        msg('dashMsg','Admission saved. Parent phone number is invalid; please correct it before sending WhatsApp.',true);
+        waArea.textContent='Admission saved, but the parent phone number is invalid. Correct the contact number before sending WhatsApp.';
       }
     }
 
