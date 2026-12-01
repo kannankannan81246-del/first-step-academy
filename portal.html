@@ -1462,9 +1462,7 @@ $('feePaymentSave').onclick=async()=>{
     const {data: savedPayment,error}=await db.from('fee_payments').insert({account_id:accountId,payment_date:$('feePaymentDate').value||today,amount,payment_mode:$('feePaymentMode').value,reference:$('feePaymentRef').value.trim(),recorded_by:user.id}).select('id').single();
     if(error)throw error;
     $('feePaymentAmount').value='';$('feePaymentRef').value='';
-    const {data: waResult,error:waError}=await db.functions.invoke('send-admission-whatsapp',{body:{event:'fee_payment',payment_id:savedPayment.id}});
-    const waNote=waError||!waResult?.sent?' WhatsApp not sent: '+(waError?.message||waResult?.reason||'Unknown error'):' WhatsApp notification sent.';
-    msg('feePaymentMessage','Payment saved successfully.'+waNote,Boolean(waError||!waResult?.sent));
+    msg('feePaymentMessage','Payment saved successfully. Use the Send WhatsApp button in Payment History when you are ready to notify the parent.');
     await loadFeeManagement();
   } catch(error){msg('feePaymentMessage',error.message,true);}
 };
@@ -1583,18 +1581,21 @@ $('adSave').onclick = async () => {
   if (error) {
     msg('dashMsg', error.message, true);
   } else {
-    let whatsappNote = '';
-    if (row.whatsapp_admission_consent && admittedStudent?.student_code) {
-      const { data: waResult, error: waError } = await db.functions.invoke('send-admission-whatsapp', {
-        body: { event: 'admission', student_code: admittedStudent.student_code }
-      });
-      if (waError || !waResult?.sent) {
-        whatsappNote = ' Admission saved, but WhatsApp was not sent: ' + (waError?.message || waResult?.reason || 'Unknown error');
+    msg('dashMsg', 'Admission saved successfully.');
+    if (row.whatsapp_admission_consent && row.guardian_phone && admittedStudent?.student_code) {
+      let phone=String(row.guardian_phone).replace(/\D/g,'');
+      if(phone.startsWith('0')) phone=phone.slice(1);
+      if(phone.length===10) phone='91'+phone;
+      if(phone.length>=11 && phone.length<=15) {
+        const text=['Dear Parent,','','Greetings from First Step Academy!','Admission has been successfully completed.','','Student Name: '+name,'Student UID: '+admittedStudent.student_code,'Class: '+cls,'Board: '+board,'Subjects: '+subjects.join(', '),'Admission Date: '+(row.admission_date||today),'','Thank you!','First Step Academy'].join('\n');
+        const button=document.createElement('a');
+        button.className='btn'; button.textContent='Send WhatsApp'; button.href='https://wa.me/'+phone+'?text='+encodeURIComponent(text);
+        button.target='_blank'; button.rel='noopener noreferrer'; button.style.display='inline-block'; button.style.marginTop='10px';
+        $('dashMsg').appendChild(button);
       } else {
-        whatsappNote = ' WhatsApp admission message sent.';
+        msg('dashMsg','Admission saved. Parent phone number is invalid; please correct it before sending WhatsApp.',true);
       }
     }
-    msg('dashMsg', 'Admission saved successfully.' + whatsappNote, Boolean(whatsappNote && !whatsappNote.includes('sent.')));
 
     [
       'adName',
