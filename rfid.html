@@ -107,7 +107,8 @@ function downloadStaffMonthlyReport(){
 $('staffScanBtn').onclick=staffScan;$('staffScanInput').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();staffScan()}});
 $('staffRefreshBtn').onclick=loadStaffRows;$('staffReportViewBtn').onclick=loadStaffMonthlyReport;$('staffReportDownloadBtn').onclick=downloadStaffMonthlyReport;
 $('staffReportMonth').value=day().slice(0,7);
-\n$('rfidReportViewBtn').onclick=loadMonthlyRfidReport;$('rfidReportDownloadBtn').onclick=downloadMonthlyRfidReport;
+
+$('rfidReportViewBtn').onclick=loadMonthlyRfidReport;$('rfidReportDownloadBtn').onclick=downloadMonthlyRfidReport;
 $('rfidReportMonth').value=day().slice(0,7);
 $('scanBtn').onclick=scan;$('scanInput').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();scan()}});$('refreshBtn').onclick=loadRows;
 (async()=>{let {data:{session}}=await db.auth.getSession();if(!session){$('authStatus').textContent='Log in to Academy Portal first, then reopen this page.';return}let {data:p,error}=await db.from('profiles').select('role').eq('id',session.user.id).single();if(error||p?.role!=='admin'){$('authStatus').textContent='Access denied. Administrators only.';return}$('authStatus').className='status ok';$('authStatus').textContent='Administrator verified.';$('app').classList.remove('hidden');await loadStudents();await loadRows();await loadStaffOptions();await loadStaffRows();$('scanInput').focus()})();
