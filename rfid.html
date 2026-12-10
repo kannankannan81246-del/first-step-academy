@@ -6,7 +6,12 @@
 <section class="card"><h2>Link RFID card to student</h2><p class="muted">Scan the card into the UID box, choose the student code, then save. Each UID can belong to only one student.</p><div class="scan"><select id="studentPick" style="flex:1;min-width:220px;padding:12px;border:1px solid #cbd8e2;border-radius:10px"><option value="">Select student</option></select><input id="uidInput" placeholder="Scan RFID UID here"></div><button id="linkCardBtn" style="margin-top:10px">Save card link</button><div id="linkStatus" class="status">No card linked yet.</div></section><section class="card"><h2>Today's records</h2><button id="refreshBtn">Refresh</button><div class="table"><table><thead><tr><th>Student Code</th><th>Name</th><th>IN Time</th><th>OUT Time</th><th>Status</th></tr></thead><tbody id="rows"></tbody></table></div></section>
 <section class="card"><h2>Monthly RFID Attendance Report</h2><p class="muted">Monthly report from RFID IN / OUT scan records. Each student has one row per date, with IN and OUT shown together. Download the selected month as an Excel file.</p>
 <div class="scan"><input id="rfidReportMonth" type="month" style="font-size:16px"><button id="rfidReportViewBtn">View Report</button><button id="rfidReportDownloadBtn">Download Excel</button></div>
-<div id="rfidReportSummary" class="stats" style="margin-top:14px"></div><div class="table"><table><thead><tr><th>Date</th><th>Student Code</th><th>Student Name</th><th>IN Time</th><th>OUT Time</th><th>Status</th></tr></thead><tbody id="rfidMonthlyRows"><tr><td colspan="6">Choose a month and view the report.</td></tr></tbody></table></div><div id="rfidReportMessage" class="status"></div></section></div></main>
+<div id="rfidReportSummary" class="stats" style="margin-top:14px"></div><div class="table"><table><thead><tr><th>Date</th><th>Student Code</th><th>Student Name</th><th>IN Time</th><th>OUT Time</th><th>Status</th></tr></thead><tbody id="rfidMonthlyRows"><tr><td colspan="6">Choose a month and view the report.</td></tr></tbody></table></div><div id="rfidReportMessage" class="status"></div></section><section class="card"><h2>Staff RFID Attendance</h2><p class="muted">Staff records are stored separately from student RFID attendance. One IN and one OUT per staff member per India-local day.</p>
+<div class="scan"><input id="staffScanInput" autocomplete="off" placeholder="Scan staff RFID card"><button id="staffScanBtn">Record staff scan</button></div><div id="staffMessage" class="status">Waiting for staff scan…</div>
+<div class="stats" style="margin-top:14px"><div class="stat">Staff IN<b id="staffInCount">0</b></div><div class="stat">Staff OUT<b id="staffOutCount">0</b></div><div class="stat">Staff scanned<b id="staffCount">0</b></div></div>
+<h3 style="margin-top:22px">Link RFID card to staff</h3><div class="scan"><select id="staffPick" style="flex:1;min-width:220px;padding:12px;border:1px solid #cbd8e2;border-radius:10px"><option value="">Select staff</option></select><input id="staffUidInput" placeholder="Scan staff card UID"></div><button id="staffLinkBtn" style="margin-top:10px">Save staff card link</button><div id="staffLinkStatus" class="status">No staff card linked yet.</div>
+<h3 style="margin-top:22px">Today's staff records</h3><button id="staffRefreshBtn">Refresh staff records</button><div class="table"><table><thead><tr><th>Staff ID</th><th>Staff Name</th><th>IN Time</th><th>OUT Time</th><th>Status</th></tr></thead><tbody id="staffRows"></tbody></table></div>
+<h3 style="margin-top:22px">Staff Monthly RFID Report</h3><div class="scan"><input id="staffReportMonth" type="month" style="font-size:16px"><button id="staffReportViewBtn">View staff report</button><button id="staffReportDownloadBtn">Download staff Excel</button></div><div id="staffReportSummary" class="stats" style="margin-top:14px"></div><div class="table"><table><thead><tr><th>Date</th><th>Staff ID</th><th>Staff Name</th><th>IN Time</th><th>OUT Time</th><th>Status</th></tr></thead><tbody id="staffMonthlyRows"><tr><td colspan="6">Choose a month and view the report.</td></tr></tbody></table></div><div id="staffReportMessage" class="status"></div></section></div></main>
 <script>
 const db=window.supabase.createClient('https://zbpneflfiykvlbeolpht.supabase.co','sb_publishable_-bPtNntI8dUA3hzElAtETA_4Zkqa082'),$=id=>document.getElementById(id),day=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Kolkata',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date()),esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function say(t,k=''){$('message').className='status '+k;$('message').textContent=t}let busy=false,last='',lastAt=0;
@@ -49,8 +54,61 @@ function downloadMonthlyRfidReport(){
  const wb=XLSX.utils.book_new(),ws=XLSX.utils.json_to_sheet(rows);ws['!cols']=[{wch:14},{wch:16},{wch:28},{wch:14},{wch:14},{wch:12},{wch:14},{wch:14},{wch:16}];XLSX.utils.book_append_sheet(wb,ws,'RFID Attendance');
  XLSX.writeFile(wb,'FSA_RFID_Attendance_'+$('rfidReportMonth').value+'.xlsx');$('rfidReportMessage').textContent='Monthly RFID Excel report downloaded.';
 }
-$('rfidReportViewBtn').onclick=loadMonthlyRfidReport;$('rfidReportDownloadBtn').onclick=downloadMonthlyRfidReport;
+
+function staffSay(t,k=''){ $('staffMessage').className='status '+k; $('staffMessage').textContent=t; }
+function staffClock(v){return v?new Date(v).toLocaleTimeString('en-IN',{timeZone:'Asia/Kolkata',hour:'2-digit',minute:'2-digit'}):'—'}
+async function loadStaffOptions(){
+ const {data,error}=await db.from('profiles').select('id,login_id,full_name').eq('role','staff').order('full_name');
+ if(error){$('staffLinkStatus').textContent='Could not load staff: '+error.message;return}
+ $('staffPick').innerHTML='<option value="">Select staff</option>'+(data||[]).map(x=>'<option value="'+esc(x.id)+'">'+esc(x.full_name)+' · '+esc(x.login_id||'')+'</option>').join('');
+}
+$('staffLinkBtn').onclick=async()=>{
+ const id=$('staffPick').value,uid=$('staffUidInput').value.trim();
+ if(!id||!uid){$('staffLinkStatus').textContent='Select a staff member and scan/type the card UID.';return}
+ const {data:{user}}=await db.auth.getUser();
+ const {error}=await db.from('staff_rfid_cards').upsert({staff_id:id,card_uid:uid,assigned_by:user?.id},{onConflict:'staff_id'});
+ if(error){$('staffLinkStatus').textContent='Could not save staff card: '+error.message;return}
+ $('staffLinkStatus').textContent='Staff RFID card linked successfully.';$('staffUidInput').value='';await loadStaffRows();
+};
+async function staffScan(){
+ const value=$('staffScanInput').value.trim();if(!value)return;
+ $('staffScanBtn').disabled=true;
+ try{const {data,error}=await db.rpc('record_staff_rfid_scan',{p_card_value:value,p_scan_method:'RFID'});if(error)throw error;
+ staffSay(data.staff_name+' ('+data.staff_login_id+') — '+data.scan_type+' recorded.','ok');$('staffScanInput').value='';await loadStaffRows();
+ }catch(e){staffSay(e.message||'Staff scan failed.','err');$('staffScanInput').select()}finally{$('staffScanBtn').disabled=false;$('staffScanInput').focus()}
+}
+function groupStaffRows(records){
+ const map=new Map();for(const x of records||[]){const key=x.staff_id+'|'+x.attendance_date;if(!map.has(key))map.set(key,{attendance_date:x.attendance_date,staff_id:x.staff_id,full_name:x.profiles?.full_name||'',login_id:x.profiles?.login_id||'',in_time:'',out_time:''});const r=map.get(key);if(x.scan_type==='IN'&&!r.in_time)r.in_time=x.scanned_at;if(x.scan_type==='OUT'&&!r.out_time)r.out_time=x.scanned_at}
+ return [...map.values()].sort((a,b)=>b.attendance_date.localeCompare(a.attendance_date)||a.full_name.localeCompare(b.full_name));
+}
+async function loadStaffRows(){
+ const {data,error}=await db.from('staff_rfid_attendance').select('attendance_date,scan_type,scanned_at,staff_id,profiles(full_name,login_id)').eq('attendance_date',day()).order('scanned_at');
+ if(error){staffSay('Could not load staff records: '+error.message,'err');return}
+ const rows=groupStaffRows(data||[]);$('staffInCount').textContent=rows.filter(x=>x.in_time).length;$('staffOutCount').textContent=rows.filter(x=>x.out_time).length;$('staffCount').textContent=rows.length;
+ $('staffRows').innerHTML=rows.length?rows.map(x=>'<tr><td>'+esc(x.login_id)+'</td><td>'+esc(x.full_name)+'</td><td>'+esc(staffClock(x.in_time))+'</td><td>'+esc(staffClock(x.out_time))+'</td><td><b>'+(x.out_time?'Complete':x.in_time?'IN recorded':'—')+'</b></td></tr>').join(''):'<tr><td colspan="5">No staff scans today.</td></tr>';
+}
+let monthlyStaffRows=[];
+async function loadStaffMonthlyReport(){
+ const month=$('staffReportMonth').value;if(!/^\\d{4}-\\d{2}$/.test(month)){$('staffReportMessage').textContent='Choose a valid month.';return}
+ const [y,m]=month.split('-').map(Number),start=month+'-01',n=new Date(y,m,1),end=n.getFullYear()+'-'+String(n.getMonth()+1).padStart(2,'0')+'-01';
+ $('staffReportMessage').textContent='Loading staff report…';
+ const {data,error}=await db.from('staff_rfid_attendance').select('attendance_date,scan_type,scanned_at,staff_id,profiles(full_name,login_id)').gte('attendance_date',start).lt('attendance_date',end).order('attendance_date').order('scanned_at');
+ if(error){$('staffReportMessage').textContent='Could not load staff report: '+error.message;return}
+ monthlyStaffRows=groupStaffRows(data||[]);
+ $('staffMonthlyRows').innerHTML=monthlyStaffRows.length?monthlyStaffRows.map(x=>'<tr><td>'+esc(x.attendance_date)+'</td><td>'+esc(x.login_id)+'</td><td>'+esc(x.full_name)+'</td><td>'+esc(staffClock(x.in_time))+'</td><td>'+esc(staffClock(x.out_time))+'</td><td><b>'+(x.out_time?'Complete':x.in_time?'IN only':'No IN')+'</b></td></tr>').join(''):'<tr><td colspan="6">No staff RFID records for this month.</td></tr>';
+ $('staffReportSummary').innerHTML='<div class="stat">Attendance Rows<b>'+monthlyStaffRows.length+'</b></div><div class="stat">IN Recorded<b>'+monthlyStaffRows.filter(x=>x.in_time).length+'</b></div><div class="stat">IN + OUT Complete<b>'+monthlyStaffRows.filter(x=>x.in_time&&x.out_time).length+'</b></div>';
+ $('staffReportMessage').textContent='Staff report ready for '+month+'.';
+}
+function downloadStaffMonthlyReport(){
+ if(!monthlyStaffRows.length){$('staffReportMessage').textContent='Load a month with staff RFID records before downloading.';return}
+ const rows=monthlyStaffRows.map(x=>({'Date':x.attendance_date,'Staff ID':x.login_id,'Staff Name':x.full_name,'IN Time':staffClock(x.in_time),'OUT Time':staffClock(x.out_time),'Status':x.out_time?'Complete':x.in_time?'IN only':'No IN'}));
+ const wb=XLSX.utils.book_new(),ws=XLSX.utils.json_to_sheet(rows);ws['!cols']=[{wch:14},{wch:18},{wch:28},{wch:14},{wch:14},{wch:16}];XLSX.utils.book_append_sheet(wb,ws,'Staff RFID');XLSX.writeFile(wb,'FSA_Staff_RFID_Attendance_'+$('staffReportMonth').value+'.xlsx');$('staffReportMessage').textContent='Staff monthly Excel report downloaded.';
+}
+$('staffScanBtn').onclick=staffScan;$('staffScanInput').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();staffScan()}});
+$('staffRefreshBtn').onclick=loadStaffRows;$('staffReportViewBtn').onclick=loadStaffMonthlyReport;$('staffReportDownloadBtn').onclick=downloadStaffMonthlyReport;
+$('staffReportMonth').value=day().slice(0,7);
+\n$('rfidReportViewBtn').onclick=loadMonthlyRfidReport;$('rfidReportDownloadBtn').onclick=downloadMonthlyRfidReport;
 $('rfidReportMonth').value=day().slice(0,7);
 $('scanBtn').onclick=scan;$('scanInput').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();scan()}});$('refreshBtn').onclick=loadRows;
-(async()=>{let {data:{session}}=await db.auth.getSession();if(!session){$('authStatus').textContent='Log in to Academy Portal first, then reopen this page.';return}let {data:p,error}=await db.from('profiles').select('role').eq('id',session.user.id).single();if(error||p?.role!=='admin'){$('authStatus').textContent='Access denied. Administrators only.';return}$('authStatus').className='status ok';$('authStatus').textContent='Administrator verified.';$('app').classList.remove('hidden');await loadStudents();await loadRows();$('scanInput').focus()})();
+(async()=>{let {data:{session}}=await db.auth.getSession();if(!session){$('authStatus').textContent='Log in to Academy Portal first, then reopen this page.';return}let {data:p,error}=await db.from('profiles').select('role').eq('id',session.user.id).single();if(error||p?.role!=='admin'){$('authStatus').textContent='Access denied. Administrators only.';return}$('authStatus').className='status ok';$('authStatus').textContent='Administrator verified.';$('app').classList.remove('hidden');await loadStudents();await loadRows();await loadStaffOptions();await loadStaffRows();$('scanInput').focus()})();
 </script></body></html>
