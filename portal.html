@@ -638,6 +638,7 @@ header{background:rgba(255,255,255,.96);box-shadow:0 5px 24px rgba(16,37,65,.06)
             <div class="field"><label>Achievement Title</label><input id="achievementTitle"></div>
             <div class="field"><label>Date</label><input id="achievementDate" type="date"></div>
             <div class="field full"><label>Description</label><textarea id="achievementDescription" rows="3"></textarea></div>
+            <div class="field full"><label>Photo / Video (optional)</label><input id="achievementMedia" type="file" accept="image/jpeg,image/png,image/webp,video/mp4,video/webm"><small class="muted">JPG, PNG, WebP, MP4 or WebM. Maximum 20 MB.</small></div>
           </div>
           <button class="btn" id="achievementSave">Save Achievement</button>
           <div id="achievementAdminList"></div>
@@ -1183,8 +1184,21 @@ function printFeeReceipt(paymentId) {
   body{font-family:Arial,sans-serif;color:#142944;padding:32px}.receipt{max-width:680px;margin:auto;border:2px solid #c5a15b;padding:30px}.top{text-align:center;border-bottom:2px solid #c5a15b;padding-bottom:18px}.top h1{margin:0;font-size:25px}.top p{margin:7px 0;color:#64748b}.rno{display:flex;justify-content:space-between;margin:22px 0;font-weight:bold}.line{display:flex;justify-content:space-between;padding:13px 0;border-bottom:1px solid #e2e8f0;gap:20px}.line span:first-child{color:#64748b}.amount{font-size:21px;font-weight:bold;color:#142944}.foot{text-align:center;margin-top:28px;color:#64748b;font-size:12px}@media print{body{padding:0}.receipt{border:2px solid #c5a15b}}</style></head><body><main class="receipt"><header class="top"><h1>FIRST STEP ACADEMY</h1><p>OFFICIAL FEE PAYMENT RECEIPT</p></header><div class="rno"><span>Receipt No: ${safe(payment.receipt_no)}</span><span>Date: ${safe(payment.payment_date)}</span></div><div class="line"><span>Student Name</span><strong>${safe(student.full_name)}</strong></div><div class="line"><span>Student UID</span><strong>${safe(student.student_code)}</strong></div><div class="line"><span>Class</span><strong>${safe(student.class_name)} ${safe(student.board_name)}</strong></div><div class="line"><span>Fee Category</span><strong>${safe(feeClass.class_name)}</strong></div><div class="line"><span>Payment Mode</span><strong>${safe(payment.payment_mode)}</strong></div><div class="line"><span>Reference / Note</span><strong>${safe(payment.reference)}</strong></div><div class="line"><span>Payment Status</span><strong>${safe(payment.status)}</strong></div><div class="line"><span>Amount Received</span><strong class="amount">₹${Number(payment.amount).toLocaleString('en-IN',{minimumFractionDigits:2})}</strong></div><p class="foot">This is a computer-generated receipt from First Step Academy.</p></main><script>window.onload=()=>window.print();<\/script></body></html>`);
   w.document.close();
 }
+async function fetchAllFsaPages(makeQuery) {
+  const all=[];
+  const pageSize=1000;
+  for(let offset=0; ; offset+=pageSize) {
+    const {data,error}=await makeQuery().range(offset,offset+pageSize-1);
+    if(error) throw error;
+    const page=data||[];
+    all.push(...page);
+    if(page.length<pageSize) break;
+  }
+  return all;
+}
+
 function feeReportMonthBounds(month) {
-  if(!/^\\d{4}-\\d{2}$/.test(month)) throw new Error('Select a valid report month.');
+  if(!/^\d{4}-\d{2}$/.test(month)) throw new Error('Select a valid report month.');
   const [year,monthNumber]=month.split('-').map(Number);
   const start=month+'-01';
   const next=new Date(year,monthNumber,1);
@@ -1199,12 +1213,10 @@ async function loadMonthlyFeeReport() {
   if(button) button.disabled=true;
   try {
     const {start,end}=feeReportMonthBounds(month);
-    const {data,error}=await db.from('fee_payments')
+    const rows=await fetchAllFsaPages(()=>db.from('fee_payments')
       .select('id,account_id,receipt_no,payment_date,amount,payment_mode,reference,status')
       .gte('payment_date',start).lt('payment_date',end)
-      .order('payment_date',{ascending:true});
-    if(error) throw new Error(error.message);
-    const rows=data||[];
+      .order('payment_date',{ascending:true}));
     const total=rows.reduce((sum,p)=>sum+Number(p.amount||0),0);
     const studentIds=new Set(rows.map(p=>feeAccounts.find(a=>a.id===p.account_id)?.student_id).filter(Boolean));
     const money=n=>'₹'+Number(n||0).toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2});
@@ -1291,17 +1303,11 @@ async function lookupFeeByRfid(rawValue) {
   details.classList.add('hidden'); details.innerHTML='';
   try {
     let student=null;
-    const {data:card,error:cardError}=await db.from('rfid_card_assignments')
-      .select('student_id').eq('card_uid',raw).maybeSingle();
-    if(cardError) throw cardError;
-    if(card?.student_id) student=feeStudents.find(s=>s.id===card.student_id)||null;
-    if(!student) {
-      const {data:byUid,error:uidError}=await db.from('students')
-        .select('id,student_code,full_name,class_name,board_name,guardian_phone,active,rfid_uid')
-        .eq('rfid_uid',raw).maybeSingle();
-      if(uidError) throw uidError;
-      student=byUid||null;
-    }
+    const {data:byUid,error:uidError}=await db.from('students')
+      .select('id,student_code,full_name,class_name,board_name,guardian_phone,active,rfid_uid')
+      .eq('rfid_uid',raw).maybeSingle();
+    if(uidError) throw uidError;
+    student=byUid||null;
     if(!student) {
       const {data:byCode,error:codeError}=await db.from('students')
         .select('id,student_code,full_name,class_name,board_name,guardian_phone,active,rfid_uid')
@@ -1377,7 +1383,7 @@ async function loadFeeManagement() {
     $('feeStructureOther').value=selected?Number(selected.other_fee):'';
     $('feeStructurePayMode').value=selected?.default_pay_mode||'Monthly Pay';
   };
-  const reportMonth=new Date().toISOString().slice(0,7);
+  const reportMonth=today.slice(0,7);
   if(!$('feeReportMonth').value) $('feeReportMonth').value=reportMonth;
   $('feeReportMonth').onchange=loadMonthlyFeeReport;
   $('feeMonthlyReportDownload').onclick=()=>downloadMonthlyFeeReport($('feeReportMonth').value,window.fsaMonthlyFeeReportRows||[]);
@@ -2189,11 +2195,31 @@ $('achievementSave').onclick=async()=>{
   const studentId=$('achievementStudent').value,title=$('achievementTitle').value.trim();
   const studentOption=$('achievementStudent').selectedOptions[0];
   const studentName=studentOption?studentOption.textContent.split(' · ')[0]:'';
+  const file=$('achievementMedia').files[0]||null;
   if(!studentId||!title) return msg('dashMsg','Select a student and enter an achievement title.',true);
-  const {error}=await db.from('student_achievements').insert({student_id:studentId,student_name:studentName,title,description:$('achievementDescription').value.trim()||null,achievement_date:$('achievementDate').value||today,created_by:user.id});
-  if(error) return msg('dashMsg',error.message,true);
-  $('achievementStudent').value='';$('achievementTitle').value='';$('achievementDescription').value='';
-  msg('dashMsg','Achievement saved.');
+  let mediaPath=null,mediaType=null;
+  if(file){
+    const allowed=['image/jpeg','image/png','image/webp','video/mp4','video/webm'];
+    if(!allowed.includes(file.type)) return msg('dashMsg','Use JPG, PNG, WebP, MP4 or WebM media.',true);
+    if(file.size>20*1024*1024) return msg('dashMsg','Achievement media must be 20 MB or smaller.',true);
+    const safeName=file.name.toLowerCase().replace(/[^a-z0-9._-]+/g,'-');
+    mediaPath=user.id+'/'+Date.now()+'-'+safeName;
+    const {error:uploadError}=await db.storage.from('academy-achievements').upload(mediaPath,file,{contentType:file.type,upsert:false});
+    if(uploadError) return msg('dashMsg','Media upload failed: '+uploadError.message,true);
+    mediaType=file.type.startsWith('video/')?'video':'image';
+  }
+  const {error}=await db.from('student_achievements').insert({
+    student_id:studentId,student_name:studentName,title,
+    description:$('achievementDescription').value.trim()||null,
+    achievement_date:$('achievementDate').value||today,
+    media_path:mediaPath,media_type:mediaType,created_by:user.id
+  });
+  if(error){
+    if(mediaPath) await db.storage.from('academy-achievements').remove([mediaPath]);
+    return msg('dashMsg',error.message,true);
+  }
+  $('achievementStudent').value='';$('achievementTitle').value='';$('achievementDescription').value='';$('achievementMedia').value='';
+  msg('dashMsg','Achievement saved and published.');
   await loadAdminExtras();
 };
 

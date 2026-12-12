@@ -25,7 +25,7 @@ h1,h2,h3{color:var(--navy)}
 .card{background:#fff;border:1px solid var(--line);border-radius:18px;padding:22px;box-shadow:0 10px 30px rgba(16,37,65,.055)}
 .card .date{color:#9b742e;font-weight:800;font-size:.82rem}
 .card h2{font-size:1.2rem;margin:8px 0}
-.card p{color:var(--muted);margin-bottom:0;white-space:pre-wrap}
+.card p{color:var(--muted);margin-bottom:0;white-space:pre-wrap}.achievement-media{width:100%;max-height:260px;object-fit:cover;border-radius:12px;margin:10px 0 14px;background:#f2f4f7}.achievement-media video{object-fit:contain}
 .state{background:#fff;border:1px dashed #d8c9aa;border-radius:16px;padding:28px;text-align:center;color:var(--muted)}
 footer{background:#102541;color:#e4e9ef;padding:26px 4%;text-align:center}
 @media(max-width:760px){.cards{grid-template-columns:1fr}header nav{overflow-x:auto;flex-wrap:nowrap}nav a{white-space:nowrap;font-size:.85rem}.hero{padding:24px}}
@@ -68,7 +68,7 @@ const cards = document.getElementById('achievementCards');
 const safe = value => String(value ?? '').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
 (async function loadAchievements(){
   const {data,error}=await client.from('student_achievements')
-    .select('id,title,description,achievement_date')
+    .select('id,title,description,achievement_date,media_path,media_type')
     .eq('published',true)
     .order('achievement_date',{ascending:false});
   if(error){
@@ -80,7 +80,13 @@ const safe = value => String(value ?? '').replace(/[&<>"']/g, ch => ({'&':'&amp;
     return;
   }
   state.hidden=true;
-  cards.innerHTML=data.map(item=>'<article class="card"><div class="date">'+safe(item.achievement_date)+'</div><h2>'+safe(item.title)+'</h2><p>'+safe(item.description || 'A proud milestone from First Step Academy.')+'</p></article>').join('');
+  cards.innerHTML=data.map(item=>{
+    const mediaUrl=item.media_path?client.storage.from('academy-achievements').getPublicUrl(item.media_path).data.publicUrl:'';
+    const media=mediaUrl?(item.media_type==='video'
+      ? '<video class="achievement-media" controls preload="metadata" src="'+safe(mediaUrl)+'"></video>'
+      : '<img class="achievement-media" loading="lazy" src="'+safe(mediaUrl)+'" alt="'+safe(item.title)+'">'):'';
+    return '<article class="card"><div class="date">'+safe(item.achievement_date)+'</div><h2>'+safe(item.title)+'</h2>'+media+'<p>'+safe(item.description || 'A proud milestone from First Step Academy.')+'</p></article>';
+  }).join('');
 })();
 </script>
 </body>
