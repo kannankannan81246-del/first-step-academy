@@ -19,6 +19,16 @@ async function scan(){let value=$('scanInput').value.trim();if(!value||busy)retu
 async function loadStudents(){let {data,error}=await db.from('students').select('id,student_code,full_name,rfid_uid').eq('active',true).order('student_code');if(error){$('linkStatus').textContent='Could not load students: '+error.message;return} $('studentPick').innerHTML='<option value="">Select student</option>'+(data||[]).map(s=>'<option value="'+esc(s.id)+'">'+esc(s.student_code)+' · '+esc(s.full_name)+(s.rfid_uid?' · linked':'')+'</option>').join('')}
 $('linkCardBtn').onclick=async()=>{let id=$('studentPick').value,uid=$('uidInput').value.trim();if(!id||!uid){$('linkStatus').textContent='Select a student and scan/type the card UID.';return}let {error}=await db.from('students').update({rfid_uid:uid}).eq('id',id);if(error){$('linkStatus').textContent='Could not save: '+error.message;return}$('linkStatus').textContent='RFID card linked successfully.';$('uidInput').value='';await loadStudents();$('scanInput').focus()};
 function clock(value){return value?new Date(value).toLocaleTimeString('en-IN',{timeZone:'Asia/Kolkata',hour:'2-digit',minute:'2-digit'}):'—'}
+async function fetchAllRfidPages(makeQuery){
+ const all=[],pageSize=1000;
+ for(let offset=0;;offset+=pageSize){
+  const {data,error}=await makeQuery().range(offset,offset+pageSize-1);
+  if(error)throw error;
+  const page=data||[];all.push(...page);
+  if(page.length<pageSize)break;
+ }
+ return all;
+}
 function groupRfidRows(records){
  let map=new Map();
  for(const x of records||[]){
@@ -38,10 +48,12 @@ async function loadRows(){
 }
 let monthlyRfidRows=[];
 async function loadMonthlyRfidReport(){
- const month=$('rfidReportMonth').value;if(!/^\\d{4}-\\d{2}$/.test(month)){ $('rfidReportMessage').textContent='Choose a valid month.';return;}
+ const month=$('rfidReportMonth').value;if(!/^\d{4}-\d{2}$/.test(month)){ $('rfidReportMessage').textContent='Choose a valid month.';return;}
  const [year,mon]=month.split('-').map(Number),start=month+'-01',next=new Date(year,mon,1),end=next.getFullYear()+'-'+String(next.getMonth()+1).padStart(2,'0')+'-01';
  $('rfidReportMessage').textContent='Loading RFID attendance…';
- const {data,error}=await db.from('rfid_attendance').select('attendance_date,scan_type,scanned_at,student_id,students(student_code,full_name,class_name,board_name,section_name)').gte('attendance_date',start).lt('attendance_date',end).order('attendance_date').order('scanned_at');
+ let data,error=null;
+ try{data=await fetchAllRfidPages(()=>db.from('rfid_attendance').select('attendance_date,scan_type,scanned_at,student_id,students(student_code,full_name,class_name,board_name,section_name)').gte('attendance_date',start).lt('attendance_date',end).order('attendance_date').order('scanned_at'));}
+ catch(e){error=e;}
  if(error){$('rfidReportMessage').textContent='Could not load report: '+error.message;return}
  monthlyRfidRows=groupRfidRows(data||[]).map(x=>({...x,class_name:(data||[]).find(y=>y.student_id===x.student_id)?.students?.class_name||'',board_name:(data||[]).find(y=>y.student_id===x.student_id)?.students?.board_name||'',section_name:(data||[]).find(y=>y.student_id===x.student_id)?.students?.section_name||''}));
  $('rfidMonthlyRows').innerHTML=monthlyRfidRows.length?monthlyRfidRows.map(x=>'<tr><td>'+esc(x.attendance_date)+'</td><td>'+esc(x.student_code)+'</td><td>'+esc(x.full_name)+'</td><td>'+esc(clock(x.in_time))+'</td><td>'+esc(clock(x.out_time))+'</td><td><b>'+(x.out_time?'Complete':x.in_time?'IN only':'No IN')+'</b></td></tr>').join(''):'<tr><td colspan="6">No RFID attendance records for this month.</td></tr>';
@@ -89,10 +101,12 @@ async function loadStaffRows(){
 }
 let monthlyStaffRows=[];
 async function loadStaffMonthlyReport(){
- const month=$('staffReportMonth').value;if(!/^\\d{4}-\\d{2}$/.test(month)){$('staffReportMessage').textContent='Choose a valid month.';return}
+ const month=$('staffReportMonth').value;if(!/^\d{4}-\d{2}$/.test(month)){$('staffReportMessage').textContent='Choose a valid month.';return}
  const [y,m]=month.split('-').map(Number),start=month+'-01',n=new Date(y,m,1),end=n.getFullYear()+'-'+String(n.getMonth()+1).padStart(2,'0')+'-01';
  $('staffReportMessage').textContent='Loading staff report…';
- const {data,error}=await db.from('staff_rfid_attendance').select('attendance_date,scan_type,scanned_at,staff_id,profiles(full_name,login_id)').gte('attendance_date',start).lt('attendance_date',end).order('attendance_date').order('scanned_at');
+ let data,error=null;
+ try{data=await fetchAllRfidPages(()=>db.from('staff_rfid_attendance').select('attendance_date,scan_type,scanned_at,staff_id,profiles(full_name,login_id)').gte('attendance_date',start).lt('attendance_date',end).order('attendance_date').order('scanned_at'));}
+ catch(e){error=e;}
  if(error){$('staffReportMessage').textContent='Could not load staff report: '+error.message;return}
  monthlyStaffRows=groupStaffRows(data||[]);
  $('staffMonthlyRows').innerHTML=monthlyStaffRows.length?monthlyStaffRows.map(x=>'<tr><td>'+esc(x.attendance_date)+'</td><td>'+esc(x.login_id)+'</td><td>'+esc(x.full_name)+'</td><td>'+esc(staffClock(x.in_time))+'</td><td>'+esc(staffClock(x.out_time))+'</td><td><b>'+(x.out_time?'Complete':x.in_time?'IN only':'No IN')+'</b></td></tr>').join(''):'<tr><td colspan="6">No staff RFID records for this month.</td></tr>';
