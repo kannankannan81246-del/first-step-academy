@@ -776,7 +776,7 @@ header{background:rgba(255,255,255,.96);box-shadow:0 5px 24px rgba(16,37,65,.06)
           </div>
           <p class="muted">Fee records are not shown in Staff or Student dashboards. Database access is restricted to authenticated academy admins.</p>
         </div>
-        <div class="panel hidden" id="attendanceReports"><h3>Overall Monthly Attendance Report</h3><p class="muted">Admin-only report covering the entire academy. Separate worksheets for Sections A–E, Spoken English, Hindi and CBSE Classes 11–12.</p><div class="fields"><div class="field"><label>Month</label><input id="adminAttendanceReportMonth" type="month"></div></div><button class="btn" id="adminAttendanceReportDownload">Download Overall Excel Report (.xlsx)</button><div id="adminAttendanceReportMsg"></div></div>
+        <div class="panel hidden" id="attendanceReports"><h3>Overall Monthly Attendance Report</h3><p class="muted">Admin-only report covering the entire academy. Separate worksheets for Sections A–E, Spoken English, Hindi and CBSE Classes 11–12.</p><div class="fields"><div class="field"><label>Month</label><input id="adminAttendanceReportMonth" type="month"></div></div><button class="btn" id="adminAttendanceReportDownload">Download Overall Excel Report (.xlsx)</button><div id="adminAttendanceReportMsg"></div><hr style="border:0;border-top:1px solid #e4ebf2;margin:24px 0"><h3>RFID Overall Monthly Report</h3><p class="muted">Separate admin-only Excel report for RFID attendance. Includes monthly overview, student-wise IN / OUT times and date-wise totals, each in its own colour-coded worksheet.</p><div class="fields"><div class="field"><label>RFID Report Month</label><input id="adminRfidReportMonth" type="month"></div></div><button class="btn" id="adminRfidReportDownload">Download RFID Monthly Report (.xlsx)</button><div id="adminRfidReportMsg"></div></div>
         </div>
       </div>
 
@@ -2060,6 +2060,97 @@ async function fetchAttendanceForMonth(month, studentIds, isAdmin, messageId) {
   if(error) throw new Error(error.message);
   return data||[];
 }
+
+function rfidExcelCellStyle(cell,style){cell.s=style;}
+async function downloadAdminRfidMonthlyReport(){
+  const month=$('adminRfidReportMonth').value;
+  if(!month)return msg('adminRfidReportMsg','Select a month first.',true);
+  if(profile?.role!=='admin')return msg('adminRfidReportMsg','Admin permission is required for the overall RFID report.',true);
+  if(typeof XLSX==='undefined')return msg('adminRfidReportMsg','Excel export library did not load. Refresh and retry.',true);
+  const button=$('adminRfidReportDownload');button.disabled=true;
+  try{
+    const [year,mm]=month.split('-').map(Number);
+    const start=new Date(year,mm-1,1),next=new Date(year,mm,1);
+    const startIso=start.toISOString(),endIso=next.toISOString();
+    const [eventResult,studentResult]=await Promise.all([
+      db.from('rfid_attendance_events').select('student_id,event_type,scanned_at,method').gte('scanned_at',startIso).lt('scanned_at',endIso).order('scanned_at',{ascending:true}),
+      db.from('students').select('id,student_code,full_name,class_name,board_name,section_name').order('full_name')
+    ]);
+    if(eventResult.error)throw new Error('RFID attendance: '+eventResult.error.message);
+    if(studentResult.error)throw new Error('Student details: '+studentResult.error.message);
+    const events=eventResult.data||[],students=studentResult.data||[];
+    const studentMap=Object.fromEntries(students.map(s=>[s.id,s]));
+    const dateKey=iso=>{const d=new Date(iso);return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');};
+    const timeText=iso=>new Date(iso).toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit',hour12:true});
+    const dateText=key=>{const [y,m,d]=key.split('-').map(Number);return new Date(y,m-1,d).toLocaleDateString('en-IN');};
+    const grouped=new Map();
+    events.forEach(e=>{
+      const key=e.student_id+'|'+dateKey(e.scanned_at);
+      if(!grouped.has(key))grouped.set(key,{student_id:e.student_id,date:dateKey(e.scanned_at),ins:[],outs:[],methods:new Set()});
+      const row=grouped.get(key);
+      if(e.event_type==='IN')row.ins.push(e);else if(e.event_type==='OUT')row.outs.push(e);
+      if(e.method)row.methods.add(e.method);
+    });
+    const daily=new Map();
+    [...grouped.values()].forEach(row=>{
+      if(!daily.has(row.date))daily.set(row.date,{date:row.date,students:new Set(),ins:0,outs:0,incomplete:0});
+      const d=daily.get(row.date);d.students.add(row.student_id);d.ins+=row.ins.length;d.outs+=row.outs.length;
+      if(!row.ins.length||!row.outs.length)d.incomplete++;
+    });
+    const byStudent=new Map();
+    [...grouped.values()].forEach(row=>{
+      if(!byStudent.has(row.student_id))byStudent.set(row.student_id,{days:0,ins:0,outs:0,incomplete:0});
+      const s=byStudent.get(row.student_id);s.days++;s.ins+=row.ins.length;s.outs+=row.outs.length;
+      if(!row.ins.length||!row.outs.length)s.incomplete++;
+    });
+    const wb=XLSX.utils.book_new();
+    const makeSheet=(name,title,subtitle,headers,rows,widths,kind)=>{
+      const aoa=[[title],[subtitle],['IN: Green  |  OUT: Blue  |  Missing IN / OUT: Gold'],headers,...rows];
+      const ws=XLSX.utils.aoa_to_sheet(aoa),cols=headers.length;
+      ws['!merges']=[0,1,2].map(r=>({s:{r,c:0},e:{r,c:cols-1}}));
+      ws['!cols']=widths.map(w=>({wch:w}));
+      ws['!rows']=[{hpt:30},{hpt:22},{hpt:19},{hpt:28},...rows.map(()=>({hpt:22}))];
+      ws['!freeze']={xSplit:Math.min(3,cols),ySplit:4};
+      if(rows.length)ws['!autofilter']={ref:'A4:'+XLSX.utils.encode_col(cols-1)+(rows.length+4)};
+      ws['!pageSetup']={orientation:'landscape',fitToWidth:1,fitToHeight:0};
+      for(let c=0;c<cols;c++){
+        const a=ws[XLSX.utils.encode_cell({r:0,c})],b=ws[XLSX.utils.encode_cell({r:1,c})],n=ws[XLSX.utils.encode_cell({r:2,c})],h=ws[XLSX.utils.encode_cell({r:3,c})];
+        if(a)rfidExcelCellStyle(a,{fill:{fgColor:{rgb:'102541'}},font:{name:'Aptos Display',sz:18,bold:true,color:{rgb:'FFFFFF'}},alignment:{horizontal:'center',vertical:'center'}});
+        if(b)rfidExcelCellStyle(b,{fill:{fgColor:{rgb:'DCE6F1'}},font:{name:'Aptos',sz:11,bold:true,color:{rgb:'102541'}},alignment:{horizontal:'center',vertical:'center'}});
+        if(n)rfidExcelCellStyle(n,{fill:{fgColor:{rgb:'F7F2E8'}},font:{name:'Aptos',sz:9,italic:true,color:{rgb:'72551E'}},alignment:{horizontal:'left',vertical:'center'}});
+        if(h)rfidExcelCellStyle(h,{fill:{fgColor:{rgb:'B58A3A'}},font:{name:'Aptos',sz:10,bold:true,color:{rgb:'FFFFFF'}},alignment:{horizontal:'center',vertical:'center',wrapText:true},border:{bottom:{style:'medium',color:{rgb:'102541'}}}});
+      }
+      for(let r=4;r<rows.length+4;r++)for(let c=0;c<cols;c++){
+        const cell=ws[XLSX.utils.encode_cell({r,c})];if(!cell)continue;
+        let fill=r%2===0?'F5F8FB':'FFFFFF';
+        if(kind==='detail'&&c===5&&cell.v)fill='DDF3E7';
+        if(kind==='detail'&&c===6&&cell.v)fill='DCEBFA';
+        if(kind==='detail'&&c===7&&cell.v==='Missing IN')fill='FCE8B2';
+        if(kind==='detail'&&c===8&&cell.v==='Missing OUT')fill='FCE8B2';
+        rfidExcelCellStyle(cell,{fill:{fgColor:{rgb:fill}},font:{name:'Aptos',sz:10,color:{rgb:'243247'}},alignment:{vertical:'center',horizontal:c>=5?'center':'left'},border:{bottom:{style:'hair',color:{rgb:'E4EAF0'}}}});
+      }
+      XLSX.utils.book_append_sheet(wb,ws,name.slice(0,31));
+    };
+    const detailRows=[...grouped.values()].sort((a,b)=>a.date.localeCompare(b.date)||String(studentMap[a.student_id]?.full_name||'').localeCompare(String(studentMap[b.student_id]?.full_name||''))).map(row=>{
+      const st=studentMap[row.student_id]||{};
+      const status=!row.ins.length?'Missing IN':!row.outs.length?'Missing OUT':'Complete';
+      return [st.student_code||'',st.full_name||'Unknown Student',st.class_name||'',st.board_name||'',dateText(row.date),row.ins.map(e=>timeText(e.scanned_at)).join(', ')||'—',row.outs.map(e=>timeText(e.scanned_at)).join(', ')||'—',!row.ins.length?'Missing IN':'',!row.outs.length?'Missing OUT':'',status,[...row.methods].join(', ')];
+    });
+    makeSheet('Student IN-OUT','FIRST STEP ACADEMY — RFID STUDENT-WISE REPORT','MONTH: '+month+'  |  One row per student per day',['Student Code','Student Name','Class','Board','Date','IN Time','OUT Time','IN Check','OUT Check','Day Status','Method'],detailRows,[15,26,14,14,15,20,20,15,16,15,15],'detail');
+    const studentRows=[...byStudent.entries()].map(([id,s])=>{const st=studentMap[id]||{};return [st.student_code||'',st.full_name||'Unknown Student',st.class_name||'',st.board_name||'',s.days,s.ins,s.outs,s.incomplete,s.days-s.incomplete];}).sort((a,b)=>String(a[1]).localeCompare(String(b[1])));
+    makeSheet('Student Summary','FIRST STEP ACADEMY — RFID MONTHLY STUDENT SUMMARY','MONTH: '+month+'  |  Totals based on recorded RFID activity',['Student Code','Student Name','Class','Board','Days Scanned','Total IN','Total OUT','Incomplete Days','Complete Days'],studentRows,[15,26,14,14,15,12,12,17,16],'summary');
+    const dailyRows=[...daily.values()].sort((a,b)=>a.date.localeCompare(b.date)).map(d=>[dateText(d.date),d.students.size,d.ins,d.outs,d.incomplete,d.ins-d.outs]);
+    makeSheet('Date-wise Summary','FIRST STEP ACADEMY — RFID DATE-WISE SUMMARY','MONTH: '+month+'  |  Daily scan totals',['Date','Students Scanned','Total IN','Total OUT','Incomplete Student Days','IN minus OUT'],dailyRows,[18,20,14,14,25,16],'summary');
+    const totalIn=events.filter(e=>e.event_type==='IN').length,totalOut=events.filter(e=>e.event_type==='OUT').length;
+    const summaryRows=[['Selected Month',month],['Unique Students',byStudent.size],['Student Attendance Days',grouped.size],['Total IN Scans',totalIn],['Total OUT Scans',totalOut],['Incomplete Student Days',[...grouped.values()].filter(r=>!r.ins.length||!r.outs.length).length],['Dates with RFID Activity',daily.size]];
+    makeSheet('Monthly Overview','FIRST STEP ACADEMY — RFID OVERALL MONTHLY REPORT','MONTH: '+month+'  |  ADMIN ONLY',['Metric','Value'],summaryRows,[34,24],'summary');
+    XLSX.writeFile(wb,'FSA_RFID_Overall_Monthly_'+month+'.xlsx');
+    msg('adminRfidReportMsg','RFID monthly Excel report downloaded successfully.');
+  }catch(error){msg('adminRfidReportMsg','RFID report could not be generated: '+error.message,true);}
+  finally{button.disabled=false;}
+}
+$('adminRfidReportDownload').onclick=downloadAdminRfidMonthlyReport;
+
 async function downloadAdminOverallAttendanceReport() {
   const month=$('adminAttendanceReportMonth').value;
   if(!month)return msg('adminAttendanceReportMsg','Select a month first.',true);
