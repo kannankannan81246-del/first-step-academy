@@ -1,27 +1,23 @@
 -- FSA security and reporting hardening.
--- Additive and non-destructive: does not delete or rewrite student, staff, fee, or attendance rows.
+-- Additive and non-destructive: no student, staff, fee, or attendance rows are deleted.
 
 begin;
 
--- The trigger function is invoked by its trigger, not as a client RPC.
+-- Trigger-only function: never expose it as a client RPC.
 revoke all on function public.enforce_student_fee_payment_limit() from public, anon, authenticated;
 
--- Keep the internal admin predicate available only in the private schema.
--- RFID policies now call private.is_academy_admin().
+-- Use the private admin predicate in RFID table policies.
 drop policy if exists "admin manage RFID attendance" on public.rfid_attendance;
+drop policy if exists "admin read RFID attendance" on public.rfid_attendance;
 create policy "admin manage RFID attendance"
 on public.rfid_attendance for all to authenticated
 using (private.is_academy_admin())
 with check (private.is_academy_admin());
 
-drop policy if exists "admin read RFID attendance" on public.rfid_attendance;
-create policy "admin read RFID attendance"
-on public.rfid_attendance for select to authenticated
-using (private.is_academy_admin());
-
+-- Disable the public-schema admin-check RPC; private.is_academy_admin() is used by RLS.
 revoke all on function public.is_academy_admin() from public, anon, authenticated;
 
--- RFID RPCs are authenticated-only; their function bodies still enforce admin role.
+-- RFID RPCs are authenticated-only; their function bodies still verify administrator role.
 revoke all on function public.record_rfid_scan(text,text) from public, anon;
 grant execute on function public.record_rfid_scan(text,text) to authenticated;
 revoke all on function public.record_staff_rfid_scan(text,text) from public, anon;
