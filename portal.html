@@ -1806,7 +1806,7 @@ async function loadStaff() {
     (languageSubjects.includes('Spoken English')?'<option value="SPOKEN">Spoken English</option>':'') +
     (languageSubjects.includes('Hindi')?'<option value="HINDI">Hindi</option>':'') +
     staffTeachingAssignments.map(a=>'<option value="TEACH:'+esc(a.id)+'">'+esc(a.board_name)+' · Section '+esc(a.section_name)+' · '+esc(a.class_name)+' · '+esc(a.subject_name)+' · '+esc(a.day_of_week?dayNames[a.day_of_week]:'Any day')+'</option>').join('')+
-    (assignedSubjects.length ? '<option value="SENIOR11">CBSE Class 11 · Subject</option><option value="SENIOR12">CBSE Class 12 · Subject</option>' : '');
+    (assignedSubjects.some(x=>!['Spoken English','Hindi'].includes(x)) ? '<option value="SENIOR11">CBSE Class 11 · Subject</option><option value="SENIOR12">CBSE Class 12 · Subject</option>' : '');
 
   const sectionSubjects = new Set();
   if(visibleSections.length) {
