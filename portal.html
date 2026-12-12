@@ -620,6 +620,16 @@ header{background:rgba(255,255,255,.96);box-shadow:0 5px 24px rgba(16,37,65,.06)
             <div id="teachingAssignmentRecords"></div>
           </div>
           <div class="panel" style="margin-top:18px">
+            <h3>Assign Spoken English / Hindi to Staff</h3>
+            <p class="muted">Each language staff member will see only students who have that language selected in their admission subjects.</p>
+            <div class="fields">
+              <div class="field"><label>Select Staff</label><select id="languageAssignStaff"></select></div>
+              <div class="field"><label>Language</label><select id="languageAssignName"><option value="Spoken English">Spoken English</option><option value="Hindi">Hindi</option></select></div>
+            </div>
+            <button class="btn" id="languageAssignSave">Assign Language</button>
+            <div id="languageAssignRecords"></div>
+          </div>
+          <div class="panel" style="margin-top:18px">
             <h3>Assign Subjects to Staff (Classes 11–12)</h3>
             <p class="muted">A staff member can handle multiple subjects. They will only see senior students who study their assigned subjects.</p>
             <div class="fields">
@@ -1024,6 +1034,7 @@ async function loadAdmin() {
   ).join('');
   $('subjectAssignStaff').innerHTML = staffOptions;
   $('teachingAssignStaff').innerHTML = staffOptions;
+  $('languageAssignStaff').innerHTML = staffOptions;
 
   const { data: students, error } = await db
     .from('students')
@@ -1139,9 +1150,25 @@ async function loadAdmin() {
   if(subjectAssignmentError) {
     msg('dashMsg', 'Subject assignments: ' + subjectAssignmentError.message, true);
   } else {
-    $('subjectAssignRecords').innerHTML = subjectAssignments.length
+    const languageAssignments = subjectAssignments.filter(a => ['Spoken English','Hindi'].includes(a.subject_name));
+    const seniorAssignments = subjectAssignments.filter(a => !['Spoken English','Hindi'].includes(a.subject_name));
+    $('languageAssignRecords').innerHTML = languageAssignments.length
+      ? '<div class="tableWrap"><table><thead><tr><th>Staff</th><th>Language</th><th>Action</th></tr></thead><tbody>' +
+        languageAssignments.map(a => '<tr><td>' + esc(staffNameMap[a.staff_id] || a.staff_id) + '</td><td>' + esc(a.subject_name) +
+          '</td><td><button class="btn secondary" data-remove-language="' + esc(a.staff_id) + '" data-language="' + esc(a.subject_name) + '">Remove</button></td></tr>').join('') +
+        '</tbody></table></div>'
+      : '<p class="muted">No Spoken English / Hindi staff assignments yet.</p>';
+    $('languageAssignRecords').querySelectorAll('[data-remove-language]').forEach(button => {
+      button.onclick = async () => {
+        const {error} = await db.from('staff_subject_assignments').delete().eq('staff_id',button.dataset.removeLanguage).eq('subject_name',button.dataset.language);
+        if(error) return msg('dashMsg',error.message,true);
+        msg('dashMsg',button.dataset.language+' assignment removed.');
+        await loadAdmin();
+      };
+    });
+    $('subjectAssignRecords').innerHTML = seniorAssignments.length
       ? '<div class="tableWrap"><table><thead><tr><th>Staff</th><th>Subject</th><th>Action</th></tr></thead><tbody>' +
-        subjectAssignments.map(a => '<tr><td>' + esc(staffNameMap[a.staff_id] || a.staff_id) + '</td><td>' + esc(a.subject_name) +
+        seniorAssignments.map(a => '<tr><td>' + esc(staffNameMap[a.staff_id] || a.staff_id) + '</td><td>' + esc(a.subject_name) +
           '</td><td><button class="btn secondary" data-remove-subject="' + esc(a.staff_id) + '" data-subject="' + esc(a.subject_name) + '">Remove</button></td></tr>').join('') +
         '</tbody></table></div>'
       : '<p class="muted">No senior subject assignments yet.</p>';
@@ -1717,6 +1744,18 @@ $('teachingAssignSave').onclick = async () => {
   await loadAdmin();
 };
 
+$('languageAssignSave').onclick = async () => {
+  const staffId=$('languageAssignStaff').value;
+  const subject=$('languageAssignName').value;
+  if(!staffId||!['Spoken English','Hindi'].includes(subject))return msg('dashMsg','Select staff and language.',true);
+  const {error}=await db.from('staff_subject_assignments').upsert(
+    {staff_id:staffId,subject_name:subject},{onConflict:'staff_id,subject_name',ignoreDuplicates:true}
+  );
+  if(error)return msg('dashMsg',error.message,true);
+  msg('dashMsg',subject+' assigned successfully. This staff member will only see students enrolled in '+subject+'.');
+  await loadAdmin();
+};
+
 $('subjectAssignSave').onclick = async () => {
   const staffId = $('subjectAssignStaff').value;
   const subject = $('subjectAssignName').value.trim().replace(/\s+/g, ' ');
@@ -1753,16 +1792,19 @@ async function loadStaff() {
   const {data:accessProfile,error:accessError}=await db.from('profiles').select('attendance_access').eq('id',user.id).single();if(accessError)return msg('dashMsg',accessError.message,true);const attendanceAccess=accessProfile?.attendance_access||'assigned';
   const sections=[...new Set((sectionRows||[]).map(x=>String(x.class_name||'').replace(/^Section\s+/i,'')).filter(x=>/^[A-E]$/.test(x)))];const visibleSections=attendanceAccess==='all'?['A','B','C','D','E']:sections;
   const assignedSubjects = [...new Set((subjectRows||[]).map(x=>x.subject_name).filter(Boolean))];
+  const languageSubjects = assignedSubjects.filter(x=>['Spoken English','Hindi'].includes(x));
 
   $('myClasses').textContent = [
     visibleSections.length ? (attendanceAccess==='all'?'All Sections: ':'')+visibleSections.map(x=>'Section '+x).join(' · ') : '',
     staffTeachingAssignments.length ? staffTeachingAssignments.length+' additional class/subject period(s)' : '',
-    assignedSubjects.length ? 'Senior subjects: '+assignedSubjects.join(', ') : ''
+    assignedSubjects.some(x=>!['Spoken English','Hindi'].includes(x)) ? 'Senior subjects: '+assignedSubjects.filter(x=>!['Spoken English','Hindi'].includes(x)).join(', ') : '',
+    languageSubjects.length ? 'Language classes: '+languageSubjects.join(', ') : ''
   ].filter(Boolean).join(' | ') || 'No sections or class-subject assignments yet. Please contact the admin.';
 
   $('classSelect').innerHTML =
     visibleSections.map(x=>'<option value="'+esc(x)+'">Section '+esc(x)+'</option>').join('') +
-    '<option value="SPOKEN">Spoken English</option><option value="HINDI">Hindi</option>' +
+    (languageSubjects.includes('Spoken English')?'<option value="SPOKEN">Spoken English</option>':'') +
+    (languageSubjects.includes('Hindi')?'<option value="HINDI">Hindi</option>':'') +
     staffTeachingAssignments.map(a=>'<option value="TEACH:'+esc(a.id)+'">'+esc(a.board_name)+' · Section '+esc(a.section_name)+' · '+esc(a.class_name)+' · '+esc(a.subject_name)+' · '+esc(a.day_of_week?dayNames[a.day_of_week]:'Any day')+'</option>').join('')+
     (assignedSubjects.length ? '<option value="SENIOR11">CBSE Class 11 · Subject</option><option value="SENIOR12">CBSE Class 12 · Subject</option>' : '');
 
@@ -2071,7 +2113,9 @@ async function downloadStaffAssignedAttendanceReport() {
     if(subjectAssignmentResult.error)throw new Error(subjectAssignmentResult.error.message);
     const sections=[...new Set((sectionAssignmentResult.data||[]).map(x=>String(x.class_name||'').replace(/^Section\s+/i,'')).filter(x=>/^[A-E]$/.test(x)))];
     const teachingAssignments=teachingAssignmentResult.data||[];
-    const seniorSubjects=[...new Set((subjectAssignmentResult.data||[]).map(x=>x.subject_name).filter(Boolean))];
+    const allAssignedSubjects=[...new Set((subjectAssignmentResult.data||[]).map(x=>x.subject_name).filter(Boolean))];
+    const seniorSubjects=allAssignedSubjects.filter(x=>!['Spoken English','Hindi'].includes(x));
+    const languageSubjects=allAssignedSubjects.filter(x=>['Spoken English','Hindi'].includes(x));
     const wb=XLSX.utils.book_new();
     const scopeRoster=[];
     const attendanceSheets=[];
@@ -2097,12 +2141,15 @@ async function downloadStaffAssignedAttendanceReport() {
       attendanceSheets.push({name:'CBSE Class 11',students:seniorRows.filter(s=>s.class_name==='Class 11'),'kind':'senior'});
       attendanceSheets.push({name:'CBSE Class 12',students:seniorRows.filter(s=>s.class_name==='Class 12'),'kind':'senior'});
     }
+    for(const language of languageSubjects){
+      const {data,error}=await db.from('student_roster').select('student_id,full_name,class_name,board_name,section_name,subjects').eq('active',true).contains('subjects',[language]).order('full_name');
+      if(error)throw new Error(language+': '+error.message);
+      const languageRows=data||[];
+      scopeRoster.push(...languageRows);
+      attendanceSheets.push({name:language,students:languageRows,kind:language==='Spoken English'?'spoken':'hindi'});
+    }
     const uniqueRoster=[...new Map(scopeRoster.map(s=>[s.student_id,s])).values()];
     if(!uniqueRoster.length||!attendanceSheets.length)throw new Error('No assigned classes or students were found for this staff account. Please contact the admin.');
-    const spoken=uniqueRoster.filter(s=>(s.subjects||[]).some(x=>String(x).toLowerCase()==='spoken english'));
-    const hindi=uniqueRoster.filter(s=>(s.subjects||[]).some(x=>String(x).toLowerCase()==='hindi'));
-    if(spoken.length)attendanceSheets.push({name:'Spoken English',students:spoken,kind:'spoken'});
-    if(hindi.length)attendanceSheets.push({name:'Hindi',students:hindi,kind:'hindi'});
     const att=await fetchAttendanceForMonth(month,uniqueRoster.map(s=>s.student_id),false);
     const usedNames=new Set();
     attendanceSheets.forEach((sheet,index)=>{
