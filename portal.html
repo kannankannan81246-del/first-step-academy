@@ -638,6 +638,7 @@ header{background:rgba(255,255,255,.96);box-shadow:0 5px 24px rgba(16,37,65,.06)
             <div class="field"><label>Achievement Title</label><input id="achievementTitle"></div>
             <div class="field"><label>Date</label><input id="achievementDate" type="date"></div>
             <div class="field full"><label>Description</label><textarea id="achievementDescription" rows="3"></textarea></div>
+            <div class="field full"><label>Photo / Video (optional)</label><input id="achievementMedia" type="file" accept="image/jpeg,image/png,image/webp,video/mp4,video/webm"><small class="muted">JPG, PNG, WebP, MP4 or WebM. Maximum 20 MB.</small></div>
           </div>
           <button class="btn" id="achievementSave">Save Achievement</button>
           <div id="achievementAdminList"></div>
@@ -1302,17 +1303,11 @@ async function lookupFeeByRfid(rawValue) {
   details.classList.add('hidden'); details.innerHTML='';
   try {
     let student=null;
-    const {data:card,error:cardError}=await db.from('rfid_card_assignments')
-      .select('student_id').eq('card_uid',raw).maybeSingle();
-    if(cardError) throw cardError;
-    if(card?.student_id) student=feeStudents.find(s=>s.id===card.student_id)||null;
-    if(!student) {
-      const {data:byUid,error:uidError}=await db.from('students')
-        .select('id,student_code,full_name,class_name,board_name,guardian_phone,active,rfid_uid')
-        .eq('rfid_uid',raw).maybeSingle();
-      if(uidError) throw uidError;
-      student=byUid||null;
-    }
+    const {data:byUid,error:uidError}=await db.from('students')
+      .select('id,student_code,full_name,class_name,board_name,guardian_phone,active,rfid_uid')
+      .eq('rfid_uid',raw).maybeSingle();
+    if(uidError) throw uidError;
+    student=byUid||null;
     if(!student) {
       const {data:byCode,error:codeError}=await db.from('students')
         .select('id,student_code,full_name,class_name,board_name,guardian_phone,active,rfid_uid')
@@ -2200,11 +2195,31 @@ $('achievementSave').onclick=async()=>{
   const studentId=$('achievementStudent').value,title=$('achievementTitle').value.trim();
   const studentOption=$('achievementStudent').selectedOptions[0];
   const studentName=studentOption?studentOption.textContent.split(' · ')[0]:'';
+  const file=$('achievementMedia').files[0]||null;
   if(!studentId||!title) return msg('dashMsg','Select a student and enter an achievement title.',true);
-  const {error}=await db.from('student_achievements').insert({student_id:studentId,student_name:studentName,title,description:$('achievementDescription').value.trim()||null,achievement_date:$('achievementDate').value||today,created_by:user.id});
-  if(error) return msg('dashMsg',error.message,true);
-  $('achievementStudent').value='';$('achievementTitle').value='';$('achievementDescription').value='';
-  msg('dashMsg','Achievement saved.');
+  let mediaPath=null,mediaType=null;
+  if(file){
+    const allowed=['image/jpeg','image/png','image/webp','video/mp4','video/webm'];
+    if(!allowed.includes(file.type)) return msg('dashMsg','Use JPG, PNG, WebP, MP4 or WebM media.',true);
+    if(file.size>20*1024*1024) return msg('dashMsg','Achievement media must be 20 MB or smaller.',true);
+    const safeName=file.name.toLowerCase().replace(/[^a-z0-9._-]+/g,'-');
+    mediaPath=user.id+'/'+Date.now()+'-'+safeName;
+    const {error:uploadError}=await db.storage.from('academy-achievements').upload(mediaPath,file,{contentType:file.type,upsert:false});
+    if(uploadError) return msg('dashMsg','Media upload failed: '+uploadError.message,true);
+    mediaType=file.type.startsWith('video/')?'video':'image';
+  }
+  const {error}=await db.from('student_achievements').insert({
+    student_id:studentId,student_name:studentName,title,
+    description:$('achievementDescription').value.trim()||null,
+    achievement_date:$('achievementDate').value||today,
+    media_path:mediaPath,media_type:mediaType,created_by:user.id
+  });
+  if(error){
+    if(mediaPath) await db.storage.from('academy-achievements').remove([mediaPath]);
+    return msg('dashMsg',error.message,true);
+  }
+  $('achievementStudent').value='';$('achievementTitle').value='';$('achievementDescription').value='';$('achievementMedia').value='';
+  msg('dashMsg','Achievement saved and published.');
   await loadAdminExtras();
 };
 
